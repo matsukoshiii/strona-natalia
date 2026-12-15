@@ -1,8 +1,8 @@
 'use strict';
-/* Interakcje działają lokalnie, bez zewnętrznych bibliotek i bez wysyłania danych. */
+/* Interakcje strony bez zewnętrznych bibliotek. Formularze wysyłane są wyłącznie do api/send.php na tym samym serwerze. */
 const sections = [
  {name:'O Tobie',items:[
-  ['Imię i nazwisko rodzica/opiekuna','short'],['Adres e-mail','email'],['Imię dziecka','short'],['Wiek dziecka','short'],['Kto będzie uczestniczył w konsultacji?','short']
+  ['Imię i nazwisko rodzica/opiekuna *','short'],['Adres e-mail *','email'],['Telefon (opcjonalnie)','tel'],['Imię dziecka','short'],['Wiek dziecka','short'],['Kto będzie uczestniczył w konsultacji?','short']
  ]},
  {name:'Dlaczego szukasz wsparcia?',items:[
   ['Co skłoniło Cię do umówienia konsultacji?'],['Co jest obecnie dla Ciebie największym wyzwaniem?'],['Gdyby po naszym spotkaniu miała zmienić się jedna rzecz, co chciałabyś/chciałbyś, żeby to było?'],['Od kiedy obserwujesz tę sytuację?','select',['','Od niedawna','Od kilku miesięcy','Od dłuższego czasu','Trudno mi określić']],['Jeśli chcesz, napisz więcej'],['W jakich sytuacjach trudność pojawia się najczęściej?'],['Czy są sytuacje, w których problem nie występuje lub występuje znacznie rzadziej?']
@@ -114,9 +114,9 @@ function buildForm() {
       label.htmlFor=id;
       label.textContent=question;
       let field;
-      if(type==='short'||type==='email') {
+      if(type==='short'||type==='email'||type==='tel') {
         field=document.createElement('input');
-        field.type=type==='email'?'email':'text';
+        field.type=type==='short'?'text':type;
       } else if(type==='select') {
         field=document.createElement('select');
         for(const optionText of extra) {
@@ -132,7 +132,8 @@ function buildForm() {
       }
       field.id=id;
       field.name='odp_'+itemIndex;
-      field.autocomplete='off';
+      field.autocomplete=({1:'name',2:'email',3:'tel'})[itemIndex] || 'off';
+      field.dataset.section=section.name;
       field.addEventListener('input',updateProgress);
       field.addEventListener('change',updateProgress);
       wrapper.append(label,field);
@@ -145,7 +146,7 @@ function buildForm() {
   updateProgress();
 }
 function updateProgress() {
-  const fields=[...document.querySelectorAll('#intake-form input,#intake-form textarea,#intake-form select')];
+  const fields=[...document.querySelectorAll('#generated-form input,#generated-form textarea,#generated-form select')];
   const answered=fields.filter(field=>field.value.trim()!=='').length;
   const progress=Math.round(answered/Math.max(1,fields.length)*100);
   document.getElementById('form-progress-label').textContent=answered+' z '+fields.length+' uzupełnionych';
@@ -155,11 +156,17 @@ function updateProgress() {
 function initForm() {
   buildForm();
   const form=document.getElementById('intake-form');
-  form.addEventListener('submit',event=>event.preventDefault());
+  form.addEventListener('submit',event=>{event.preventDefault();sendIntake(form);});
+  form.addEventListener('focusin',()=>{getToken('ankieta').catch(()=>{});},{once:true});
+  // Enter w krótkim polu nie wysyła całej ankiety przez przypadek.
+  form.addEventListener('keydown',event=>{
+    if(event.key==='Enter' && event.target.matches('#generated-form input'))event.preventDefault();
+  });
   form.addEventListener('reset',event=>{
     if(!window.confirm('Czy na pewno wyczyścić wszystkie odpowiedzi?')) {
       event.preventDefault();
     } else {
+      setStatus(document.getElementById('intake-status'),'','');
       window.requestAnimationFrame(updateProgress);
     }
   });
@@ -194,8 +201,158 @@ function downloadAnswers() {
   link.href=url;link.download='ankieta-przed-konsultacja-odpowiedzi.txt';
   document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
-  document.getElementById('export-status').textContent='Pobrano odpowiedzi. Plik nie został wysłany do Natalii.';
+  document.getElementById('export-status').textContent='Pobrano plik z odpowiedziami.';
 }
+
+/* ---------- Wysyłka formularzy (kontakt + ankieta) ---------- */
+const API_BASE='api/';
+const FALLBACK_MESSAGE='Nie udało się wysłać wiadomości. Spróbuj ponownie za chwilę albo napisz bezpośrednio na nataliaszymala1989@gmail.com lub zadzwoń: 695 998 687.';
+const EMAIL_RE=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE_RE=/^[0-9 +()\-]{7,20}$/;
+const tokens=new Map();
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+
+// Podpisany, jednorazowy token pobierany przy pierwszym kontakcie z formularzem (antyspam).
+function getToken(key,fresh=false) {
+  if(fresh || !tokens.has(key)) {
+    const request=fetch(API_BASE+'token.php',{cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}})
+      .then(response=>response.ok?response.json():Promise.reject(new Error('token')))
+      .then(data=>data && data.token ? data.token : Promise.reject(new Error('token')));
+    request.catch(()=>{if(tokens.get(key)===request)tokens.delete(key);});
+    tokens.set(key,request);
+  }
+  return tokens.get(key);
+}
+async function postForm(key,body) {
+  for(let attempt=0;attempt<2;attempt++) {
+    body.set('token',await getToken(key,attempt>0));
+    // Serwer odrzuca formularze wysłane w ciągu kilku sekund od pobrania tokenu.
+    if(attempt>0)await wait(4500);
+    const response=await fetch(API_BASE+'send.php',{method:'POST',body,credentials:'same-origin',headers:{Accept:'application/json'}});
+    let data={};
+    try{data=await response.json();}catch{data={};}
+    // Przy błędzie walidacji token pozostaje ważny; w pozostałych przypadkach pobieramy nowy.
+    if(response.status!==422 && !data.retry)getToken(key,true).catch(()=>{});
+    if(data.retry && attempt===0)continue;
+    return {ok:response.ok && data.ok===true,data};
+  }
+  return {ok:false,data:{}};
+}
+function setStatus(element,text,state) {
+  if(!element)return;
+  element.textContent=text;
+  element.classList.toggle('is-error',state==='error');
+  element.classList.toggle('is-success',state==='success');
+  element.classList.toggle('is-pending',state==='pending');
+}
+function setBusy(button,busy) {
+  if(!button)return;
+  button.disabled=busy;
+  button.setAttribute('aria-busy',String(busy));
+}
+
+function initContactForm() {
+  const form=document.getElementById('contact-form');
+  if(!form)return;
+  const status=form.querySelector('.form-status');
+  const button=form.querySelector('button[type="submit"]');
+  const fields={name:form.elements.name,email:form.elements.email,phone:form.elements.phone,message:form.elements.message,consent:form.elements.consent};
+  const showError=(name,text)=>{
+    const field=fields[name];
+    const error=document.getElementById('cf-'+name+'-error');
+    if(error)error.textContent=text||'';
+    if(field){
+      field.setAttribute('aria-invalid',text?'true':'false');
+      if(error)field.setAttribute('aria-describedby',error.id);
+    }
+  };
+  const validate=()=>{
+    const errors={};
+    if(fields.name.value.trim().length<2)errors.name='Podaj imię (i nazwisko).';
+    if(!EMAIL_RE.test(fields.email.value.trim()))errors.email='Podaj poprawny adres e-mail.';
+    if(fields.phone.value.trim() && !PHONE_RE.test(fields.phone.value.trim()))errors.phone='Podaj poprawny numer telefonu lub zostaw pole puste.';
+    if(fields.message.value.trim().length<10)errors.message='Napisz kilka słów (min. 10 znaków).';
+    if(!fields.consent.checked)errors.consent='Zaznacz zgodę, abym mogła odpowiedzieć na wiadomość.';
+    return errors;
+  };
+  form.addEventListener('focusin',()=>{getToken('kontakt').catch(()=>{});},{once:true});
+  Object.entries(fields).forEach(([name,field])=>field.addEventListener(field.type==='checkbox'?'change':'input',()=>{
+    if(field.getAttribute('aria-invalid')==='true')showError(name,validate()[name]);
+  }));
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(button.disabled)return;
+    const errors=validate();
+    Object.keys(fields).forEach(name=>showError(name,errors[name]));
+    const first=Object.keys(fields).find(name=>errors[name]);
+    if(first){setStatus(status,'Popraw zaznaczone pola.','error');fields[first].focus();return;}
+    setBusy(button,true);
+    setStatus(status,'Wysyłam wiadomość…','pending');
+    try {
+      const body=new FormData(form);
+      body.set('type','kontakt');
+      const {ok,data}=await postForm('kontakt',body);
+      if(ok){
+        form.reset();
+        setStatus(status,data.message,'success');
+      } else {
+        if(data.errors)Object.entries(data.errors).forEach(([name,text])=>showError(name,text));
+        setStatus(status,data.message||FALLBACK_MESSAGE,'error');
+      }
+    } catch {
+      setStatus(status,FALLBACK_MESSAGE,'error');
+    } finally {
+      setBusy(button,false);
+      if(status.textContent)status.focus({preventScroll:true});
+    }
+  });
+}
+
+async function sendIntake(form) {
+  const status=document.getElementById('intake-status');
+  const button=document.getElementById('intake-submit');
+  if(button.disabled)return;
+  const fields=[...document.querySelectorAll('#generated-form input,#generated-form textarea,#generated-form select')];
+  const [nameField,emailField,phoneField]=fields;
+  const consent=document.getElementById('intake-consent');
+  let problem=null;
+  if(nameField.value.trim().length<2)problem=[nameField,'Wpisz imię i nazwisko w pierwszej części ankiety.'];
+  else if(!EMAIL_RE.test(emailField.value.trim()))problem=[emailField,'Wpisz poprawny adres e-mail w pierwszej części ankiety – na niego odpowiem.'];
+  else if(phoneField.value.trim() && !PHONE_RE.test(phoneField.value.trim()))problem=[phoneField,'Popraw numer telefonu lub zostaw to pole puste.'];
+  else if(fields.slice(3).filter(field=>field.value.trim()).length<3)problem=[fields[3],'Uzupełnij przynajmniej kilka odpowiedzi przed wysłaniem.'];
+  else if(!consent.checked)problem=[consent,'Zaznacz zgodę na przetwarzanie danych, aby wysłać ankietę.'];
+  fields.slice(0,3).forEach(field=>field.removeAttribute('aria-invalid'));
+  if(problem){
+    const [field,text]=problem;
+    const block=field.closest('details');
+    if(block && !block.open)block.querySelector('summary').click();
+    if(field!==consent)field.setAttribute('aria-invalid','true');
+    setStatus(status,text,'error');
+    setTimeout(()=>field.focus(),block?340:0);
+    return;
+  }
+  setBusy(button,true);
+  setStatus(status,'Wysyłam ankietę…','pending');
+  try {
+    const body=new FormData();
+    body.set('type','ankieta');
+    body.set('name',nameField.value.trim());
+    body.set('email',emailField.value.trim());
+    body.set('phone',phoneField.value.trim());
+    body.set('consent','tak');
+    body.set('website',form.elements.website ? form.elements.website.value : '');
+    const answers=fields.slice(3).map(field=>[field.dataset.section,document.querySelector('label[for="'+field.id+'"]').textContent,field.value.trim()]);
+    body.set('answers',JSON.stringify(answers));
+    const {ok,data}=await postForm('ankieta',body);
+    setStatus(status,ok?data.message:(data.message||FALLBACK_MESSAGE),ok?'success':'error');
+  } catch {
+    setStatus(status,FALLBACK_MESSAGE,'error');
+  } finally {
+    setBusy(button,false);
+    if(status.textContent)status.focus({preventScroll:true});
+  }
+}
+
 
 function initDialogs() {
   const states=new WeakMap();
@@ -232,12 +389,25 @@ function initDialogs() {
       const previousBehavior=html.style.scrollBehavior;
       html.style.scrollBehavior='auto';
       window.scrollTo(0,state?.scrollY ?? lockedScrollY);
-      state?.trigger.focus({preventScroll:true});
+      state?.trigger?.focus({preventScroll:true});
       requestAnimationFrame(()=>{html.style.scrollBehavior=previousBehavior;});
     });
   });
+  // „Napisz przez formularz” w oknie: zamyka okno i przenosi do formularza kontaktowego.
+  document.querySelectorAll('[data-close-to]').forEach(link=>link.addEventListener('click',event=>{
+    event.preventDefault();
+    const dialog=link.closest('dialog');
+    const state=states.get(dialog);
+    if(state)state.trigger=null;
+    dialog.close();
+    const section=document.querySelector(link.getAttribute('href'));
+    const target=document.querySelector(link.dataset.closeTo);
+    requestAnimationFrame(()=>{
+      section?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+      target?.focus({preventScroll:true});
+    });
+  }));
   document.getElementById('download-answers').addEventListener('click',downloadAnswers);
-  document.getElementById('download-answers-dialog').addEventListener('click',downloadAnswers);
 }
 
 function initNavigation() {
@@ -359,6 +529,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   initDialogs();
   initAreaMap();
   initForm();
+  initContactForm();
   initNavigation();
   initAccordions();
   initReveal();

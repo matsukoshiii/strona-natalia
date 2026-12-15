@@ -1,0 +1,9 @@
+# Publicznie dostępne są tylko token.php i send.php.
+Options -Indexes
+<FilesMatch "^(config|config\.local|config\.local\.example|lib)\.php$">
+  Require all denied
+</FilesMatch>
+<IfModule mod_headers.c>
+  Header set Cache-Control "no-store"
+  Header set X-Robots-Tag "noindex, nofollow"
+</IfModule>

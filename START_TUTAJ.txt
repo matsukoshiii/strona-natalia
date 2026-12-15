@@ -1,22 +1,19 @@
-STRONA NATALII — AKTUALIZACJA 04.11.2026
+STRONA NATALII — WERSJA DO WDROŻENIA (15.12.2026)
 
-Strona: https://matsukoshiii.github.io/strona-natalia/
+Docelowy adres: https://zrozumiecdziecko.pl/
 
-Grafika jest powiększona bezpośrednio na stronie, bez klikanego podglądu.
-Poprawiono animacje, rozwijane sekcje, stabilność zdjęć i mapy,
-okna kontaktowe, menu oraz wygodę wpisywania w ankiecie na telefonie.
-Pełny opis zmian i testów znajduje się w README.md.
+CO NOWEGO
+- Formularz kontaktowy i ankieta wysyłają się ze strony prosto na maila Natalii
+  (bez otwierania programu pocztowego), z zabezpieczeniami przed spamem.
+- Telefon 695 998 687 w górnym pasku, w kontakcie, w oknie „Umów spotkanie” i w stopce.
+- Polityka prywatności, strona 404, SEO, podgląd linku przy udostępnianiu.
 
-LOKALNY PODGLĄD
-Otwórz index.html, zachowując pliki i foldery obok niego.
-Możesz też uruchomić python3 -m http.server 8765 w folderze projektu.
+WDROŻENIE (dhosting)
+1. Włącz SSL dla domeny w panelu.
+2. Załóż skrzynkę formularz@zrozumiecdziecko.pl.
+3. Wgraj pliki do public_html.
+4. Skopiuj api/config.local.example.php jako api/config.local.php
+   i wpisz w nim dane SMTP tej skrzynki.
+5. Wyślij testową wiadomość z formularza.
 
-KONTAKT I ANKIETA
-Przyciski „Umów spotkanie” otwierają kontakt z Natalią.
-Odpowiedzi ankiety można pobrać jako TXT lub wydrukować / zapisać do PDF.
-Strona nie wysyła odpowiedzi automatycznie. Plik dołącza się do wiadomości
-ręcznie, po uzgodnieniu z Natalią sposobu jego przekazania.
-
-DO UZUPEŁNIENIA
-Numer telefonu, portret i ewentualna usługa automatycznej wysyłki.
-Teksty bloga są do oceny redakcyjnej Natalii.
+Szczegóły: README.md
